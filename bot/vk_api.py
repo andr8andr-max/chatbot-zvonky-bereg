@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import random
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -31,6 +32,23 @@ _CHAT_PEER_MIN = 2_000_000_000
 
 #: События, на которые подписан бот.
 LP_EVENTS = {"message_new", "message_reply", "message_event", "group_join"}
+
+
+def _ssl_context() -> ssl.SSLContext:
+    """TLS-контекст с полным набором корневых сертификатов certifi.
+
+    Системное хранилище на Windows может быть урезано, а lp.vk.com присылает
+    цепочку SSL.com без самоподписанного корня: проверка падает с
+    CERTIFICATE_VERIFY_FAILED даже при рабочем api.vk.com и ProxyAPI. Явно
+    задаём cafile для всех запросов ВК, чтобы запуск через ``python -m bot``
+    работал независимо от переменной окружения SSL_CERT_FILE. Проверка
+    сертификатов не отключается; без certifi используется контекст по умолчанию.
+    """
+    try:
+        import certifi  # noqa: PLC0415
+    except ImportError:
+        return ssl.create_default_context()
+    return ssl.create_default_context(cafile=certifi.where())
 
 
 class VKError(RuntimeError):
@@ -98,6 +116,7 @@ class VKClient:
         self._timeout = 20.0
         self._retries = 3
         self._call_index = 0
+        self._ssl = _ssl_context()
         #: Разрешённые id сообщений: (peer_id, conversation_message_id) -> id.
         self._message_ids: dict[tuple[int, int], tuple[int, str]] = {}
         #: Приходит из groups.getLongPollServer. None — настройка неизвестна,
@@ -125,7 +144,9 @@ class VKClient:
                     "User-Agent": "zv-bereg-bot/1.0",
                 },
             )
-            with urllib.request.urlopen(request, timeout=self._timeout) as response:
+            with urllib.request.urlopen(
+                request, timeout=self._timeout, context=self._ssl
+            ) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             detail = ""
@@ -202,7 +223,9 @@ class VKClient:
         )
         request = urllib.request.Request(url, method="GET", headers={"User-Agent": "zv-bereg-bot/1.0"})
         try:
-            with urllib.request.urlopen(request, timeout=wait + 15) as response:
+            with urllib.request.urlopen(
+                request, timeout=wait + 15, context=self._ssl
+            ) as response:
                 raw = response.read()
         except urllib.error.HTTPError as exc:
             # 4xx/5xx — ответ самого VK: сессия невалидна, нужен новый ключ.

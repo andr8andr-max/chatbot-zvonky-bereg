@@ -945,7 +945,7 @@ class TestApplication(BotHarness):
             def read(self_inner):
                 return b'{"ts": "5", "updates": []}'
 
-        def fake_urlopen(request, timeout=None):
+        def fake_urlopen(request, timeout=None, context=None):
             captured["url"] = request.full_url
             return FakeResponse()
 
